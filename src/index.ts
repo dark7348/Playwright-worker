@@ -16,6 +16,7 @@ interface JsonRpcRequest {
 const TIMEOUT_MS = 30000;
 const MAX_TEXT = 20000;
 const PROTOCOL_VERSION = "2025-06-18";
+const VIEWPORT = { width: 1920, height: 1080 };
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -35,7 +36,7 @@ const URL_SCHEMA = {
 const TOOLS = [
   {
     name: "screenshot",
-    description: "Abre uma URL http ou https no navegador e retorna uma captura de tela PNG da página inteira.",
+    description: "Abre uma URL http ou https no navegador e retorna uma captura de tela PNG nítida da área visível da página.",
     inputSchema: URL_SCHEMA,
   },
   {
@@ -81,7 +82,7 @@ async function withPage<T>(env: Env, target: URL, fn: (page: any) => Promise<T>)
   const browser = await puppeteer.launch(env.BROWSER);
   try {
     const page = await browser.newPage();
-    await page.setViewport({ width: 1280, height: 720 });
+    await page.setViewport(VIEWPORT);
     await page.goto(target.toString(), { waitUntil: "networkidle0", timeout: TIMEOUT_MS });
     return await fn(page);
   } finally {
@@ -96,7 +97,7 @@ async function readPage(page: any) {
 }
 
 async function takeScreenshot(page: any): Promise<Uint8Array> {
-  const data = await page.screenshot({ type: "png", fullPage: true });
+  const data = await page.screenshot({ type: "png", fullPage: false });
   return new Uint8Array(data);
 }
 
