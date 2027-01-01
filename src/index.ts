@@ -1,7 +1,7 @@
-import { launch, type BrowserWorker } from "@cloudflare/playwright";
+import puppeteer from "@cloudflare/puppeteer";
 
 interface Env {
-  BROWSER: BrowserWorker;
+  BROWSER: Fetcher;
 }
 
 type JsonRpcId = string | number | null;
@@ -78,14 +78,26 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 async function withPage<T>(env: Env, target: URL, fn: (page: any) => Promise<T>): Promise<T> {
-  const browser = await launch(env.BROWSER);
+  const browser = await puppeteer.launch(env.BROWSER);
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-    await page.goto(target.toString(), { waitUntil: "networkidle", timeout: TIMEOUT_MS });
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 720 });
+    await page.goto(target.toString(), { waitUntil: "networkidle0", timeout: TIMEOUT_MS });
     return await fn(page);
   } finally {
     await browser.close();
   }
+}
+
+async function readPage(page: any) {
+  const title = await page.title();
+  const text = String(await page.evaluate(() => document.body?.innerText ?? ""));
+  return { url: page.url(), title, text: text.slice(0, MAX_TEXT) };
+}
+
+async function takeScreenshot(page: any): Promise<Uint8Array> {
+  const data = await page.screenshot({ type: "png", fullPage: true });
+  return new Uint8Array(data);
 }
 
 async function runTool(name: string, args: Record<string, unknown>, env: Env) {
@@ -93,28 +105,15 @@ async function runTool(name: string, args: Record<string, unknown>, env: Env) {
     const target = parseTargetUrl(args?.url);
 
     if (name === "screenshot") {
-      const image = await withPage(env, target, (page) =>
-        page.screenshot({ type: "png", fullPage: true })
-      );
+      const bytes = await withPage(env, target, takeScreenshot);
       return {
-        content: [{ type: "image", data: toBase64(new Uint8Array(image)), mimeType: "image/png" }],
+        content: [{ type: "image", data: toBase64(bytes), mimeType: "image/png" }],
       };
     }
 
     if (name === "get_text") {
-      const result = await withPage(env, target, async (page) => ({
-        url: page.url(),
-        title: await page.title(),
-        text: String(await page.evaluate(() => document.body?.innerText ?? "")),
-      }));
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({ ...result, text: result.text.slice(0, MAX_TEXT) }),
-          },
-        ],
-      };
+      const result = await withPage(env, target, readPage);
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
     }
 
     return { isError: true, content: [{ type: "text", text: `Ferramenta desconhecida: ${name}` }] };
@@ -211,18 +210,12 @@ async function handleLegacy(request: Request, env: Env): Promise<Response> {
 
   try {
     if (format === "json") {
-      const result = await withPage(env, target, async (page) => ({
-        url: page.url(),
-        title: await page.title(),
-        text: String(await page.evaluate(() => document.body?.innerText ?? "")),
-      }));
-      return json({ ...result, text: result.text.slice(0, MAX_TEXT) });
+      const result = await withPage(env, target, readPage);
+      return json(result);
     }
 
-    const image = await withPage(env, target, (page) =>
-      page.screenshot({ type: "png", fullPage: true })
-    );
-    return new Response(image, {
+    const bytes = await withPage(env, target, takeScreenshot);
+    return new Response(bytes, {
       headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
     });
   } catch (error) {
